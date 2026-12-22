@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState, useLayoutEffect, useCallback} from "react";
 import "./video-call-floating.css";
 import {doc, onSnapshot, runTransaction, serverTimestamp} from "firebase/firestore";
-import {Video, VideoOff, Mic, MicOff, PhoneOff, Phone} from "lucide-react";
+import {Video, VideoOff, Mic, MicOff, PhoneOff, Phone, SwitchCamera} from "lucide-react";
 import {db} from "./firebase.js";
 
 const RING_MS=90000, ACTIVE_MS=4*60*60*1000;
@@ -145,16 +145,99 @@ export function useVideoCall(session,peerUid){
     return ()=>clearTimeout(t);
   },[phase]);
   const toggleMic=()=>{const next=!mic;localRef.current?.getAudioTracks().forEach(t=>t.enabled=next);setMic(next);};
+  const [flipping,setFlipping]=useState(false);
+  const [flipNotice,setFlipNotice]=useState("");
+
+  const flipCamera=async ()=>{
+    if(flipping || !pcRef.current || !localRef.current) return;
+
+    const pc=pcRef.current;
+    const stream=localRef.current;
+    const old=stream.getVideoTracks()[0];
+    const sender=pc.getSenders().find(s=>s.track?.kind==="video");
+
+    if(!old || !sender)return;
+
+    const current=old.getSettings().facingMode || "user";
+    const target=current==="user"?"environment":"user";
+    const enabled=old.enabled;
+    let next=null;
+
+    setFlipping(true);
+    setFlipNotice("");
+
+    const replace=async facing=>{
+      const media=await navigator.mediaDevices.getUserMedia({
+        audio:false,
+        video:{facingMode:{exact:facing}}
+      });
+
+      next=media.getVideoTracks()[0];
+
+      if(pcRef.current!==pc){
+        next.stop();
+        return;
+      }
+
+      next.enabled=enabled;
+      await sender.replaceTrack(next);
+      old.stop();
+
+      const updated=new MediaStream([
+        ...stream.getAudioTracks(),next
+      ]);
+
+      localRef.current=updated;
+      setLocal(updated);
+      next=null;
+    };
+
+    try {
+      try {
+        await replace(target);
+      } catch(e) {
+        next?.stop();
+        next=null;
+
+        if(pcRef.current!==pc)return;
+
+        if(["NotReadableError","AbortError"].includes(e.name)){
+          old.stop();
+          await replace(target);
+        }else{
+          throw e;
+        }
+      }
+    } catch {
+      next?.stop();
+
+      if(pcRef.current===pc && old.readyState==="ended"){
+        try{
+          await replace(current);
+        }catch{
+          next?.stop();
+          setCamera(false);
+        }
+      }
+
+      if(pcRef.current===pc){
+        setFlipNotice("Camera switch unavailable");
+      }
+    } finally {
+      setFlipping(false);
+    }
+  };
+
   const toggleCamera=()=>{const next=!camera;localRef.current?.getVideoTracks().forEach(t=>t.enabled=next);setCamera(next);};
   const incoming=Boolean(remote && remote.receiver===uid && !remote.answer && phase==="idle");
   const stranded=Boolean(remote&&!incoming&&phase==="idle");
-  return {start,accept,end,phase,incoming,stranded,error,dismiss:()=>setError(""),busy:!ready||Boolean(remote)||phase!=="idle",local,other,mic,camera,toggleMic,toggleCamera};
+  return {start,accept,end,phase,incoming,stranded,error,dismiss:()=>setError(""),busy:!ready||Boolean(remote)||phase!=="idle",local,other,mic,camera,toggleMic,toggleCamera,flipCamera,flipping,flipNotice};
 }
 
-function Preview({stream,muted=false,className}){
+function Preview({stream,muted=false,className,style}){
   const ref=useRef(null);
   useEffect(()=>{if(ref.current){ref.current.srcObject=stream||null;ref.current.play().catch(()=>{});}},[stream]);
-  return <video ref={ref} autoPlay playsInline muted={muted} className={className}/>;
+  return <video ref={ref} autoPlay playsInline muted={muted} className={className} style={style}/>;
 }
 function FloatingCall({call}){
   const panel=useRef(null), drag=useRef(null);
@@ -244,6 +327,7 @@ function FloatingCall({call}){
   </section>;
 }
 export function VideoCallDialog({call}) {
+
   const show = call.incoming || call.stranded || call.phase !== "idle";
 
   if (!show && !call.error) return null;
@@ -255,65 +339,117 @@ export function VideoCallDialog({call}) {
     </div>
   );
 
-  if (call.phase === "connected" || call.phase === "connecting") {
+  const videoStyle = {
+    position:"absolute",
+    inset:0,
+    width:"100%",
+    height:"100%",
+    objectFit:"cover",
+    display:"block"
+  };
+
+  const btnStyle = {
+    width:27,
+    height:27,
+    display:"grid",
+    placeItems:"center",
+    background:"#0008",
+    color:"#fff",
+    border:0,
+    borderRadius:"50%",
+    padding:0
+  };
+
+  if (["connected","connecting"].includes(call.phase)) {
     return (
       <div style={{
-        position: "fixed",
-        top: "12px",
-        left: "12px",
-        width: "clamp(160px, 42vw, 240px)",
-        zIndex: 9999,
-        background: "#171717",
-        borderRadius: "12px",
-        overflow: "hidden",
-        boxShadow: "0 5px 20px #0006"
+        position:"fixed",
+        top:8,
+        left:8,
+        width:"clamp(145px,38vw,190px)",
+        aspectRatio:"4/3",
+        borderRadius:10,
+        overflow:"hidden",
+        zIndex:9999,
+        background:"#111",
+        boxShadow:"0 4px 15px #0005"
       }}>
-        <div style={{
-          position: "relative",
-          width: "100%",
-          aspectRatio: "4/3",
-          background: "#111"
-        }}>
-          <Preview
-            stream={call.other}
-            className="zinger-remote-video"
-          />
 
+        <Preview
+          stream={call.other}
+          style={videoStyle}
+        />
+
+        <div style={{
+          position:"absolute",
+          top:5,
+          right:5,
+          width:"26%",
+          aspectRatio:"3/4",
+          borderRadius:5,
+          overflow:"hidden"
+        }}>
           <Preview
             stream={call.local}
             muted
-            className="zinger-local-video"
+            style={{
+              ...videoStyle,
+              transform:
+                call.local?.getVideoTracks()[0]?.getSettings().facingMode === "environment"
+                  ? "none"
+                  : "scaleX(-1)"
+            }}
           />
         </div>
 
+        {call.flipNotice && (
+          <div style={{
+            position:"absolute",
+            top:5,
+            left:5,
+            fontSize:10,
+            color:"#fff",
+            background:"#0009",
+            borderRadius:4,
+            padding:3
+          }}>
+            {call.flipNotice}
+          </div>
+        )}
+
         <div style={{
-          display: "flex",
-          justifyContent: "center",
-          gap: "10px",
-          padding: "7px",
-          color: "white"
+          position:"absolute",
+          bottom:5,
+          left:0,
+          right:0,
+          display:"flex",
+          justifyContent:"center",
+          gap:5
         }}>
-          <button onClick={call.toggleMic} style={{
-            background: "transparent", color: "white", border: 0
-          }}>
-            {call.mic ? <Mic size={16}/> : <MicOff size={16}/>}
+
+          <button aria-label="Mute microphone"
+            style={btnStyle} onClick={call.toggleMic}>
+            {call.mic?<Mic size={14}/>:<MicOff size={14}/>}
           </button>
 
-          <button onClick={call.toggleCamera} style={{
-            background: "transparent", color: "white", border: 0
-          }}>
-            {call.camera ? <Video size={16}/> : <VideoOff size={16}/>}
+          <button aria-label="Toggle camera"
+            style={btnStyle} onClick={call.toggleCamera}
+            disabled={call.flipping}>
+            {call.camera?<Video size={14}/>:<VideoOff size={14}/>}
           </button>
 
-          <button onClick={call.end} style={{
-            background: "#e53935",
-            color: "white",
-            border: 0,
-            padding: "6px 10px",
-            borderRadius: "20px"
-          }}>
-            <PhoneOff size={16}/>
+          <button aria-label="Flip camera"
+            style={btnStyle} onClick={call.flipCamera}
+            disabled={call.flipping}>
+            <SwitchCamera size={14}/>
           </button>
+
+          <button aria-label="End call"
+            style={{...btnStyle,background:"#ef4444"}}
+            onClick={call.end}>
+            <PhoneOff size={14}/>
+          </button>
+
         </div>
       </div>
     );
@@ -327,7 +463,7 @@ export function VideoCallDialog({call}) {
         </div>
 
         <h2>
-          {call.incoming ? "Incoming video call" : "Calling..."}
+          {call.incoming?"Incoming video call":"Calling..."}
         </h2>
 
         <div className="zinger-call-buttons">
@@ -338,7 +474,7 @@ export function VideoCallDialog({call}) {
           )}
 
           <button className="zinger-end" onClick={call.end}>
-            {call.incoming ? "Decline" : "Cancel"}
+            {call.incoming?"Decline":"Cancel"}
           </button>
         </div>
       </section>
