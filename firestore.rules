@@ -105,6 +105,63 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /chatClear/{userId} {
+      allow read: if participant() && request.auth.uid == userId;
+      allow create, update: if participant() && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['uid','clearedAt'])
+        && request.resource.data.uid == userId
+        && request.resource.data.clearedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /chatReceipts/{userId} {
+      allow read: if participant();
+      allow create, update: if participant() && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['uid','deliveredAt','seenAt'])
+        && request.resource.data.uid == userId
+        && request.resource.data.deliveredAt is timestamp
+        && request.resource.data.deliveredAt <= request.time
+        && (!('seenAt' in request.resource.data) ||
+          (request.resource.data.seenAt is timestamp
+          && request.resource.data.seenAt <= request.resource.data.deliveredAt))
+        && (resource == null ||
+          (request.resource.data.deliveredAt >= resource.data.deliveredAt
+          && (!('seenAt' in resource.data) ||
+            ('seenAt' in request.resource.data && request.resource.data.seenAt >= resource.data.seenAt))));
+      allow delete: if false;
+    }
+
+    function validDescription(d, kind) {
+      return d is map && d.keys().hasOnly(['type','sdp'])
+        && d.type == kind && d.sdp is string && d.sdp.size() <= 65000;
+    }
+    function validOffer() {
+      return request.resource.data.keys().hasOnly(['id','caller','receiver','offer','updatedAt'])
+        && request.resource.data.id is string && request.resource.data.id.size() <= 80
+        && request.resource.data.caller == request.auth.uid
+        && request.resource.data.receiver in ['J7Q21mlsF5NcPUJrA9llqasbt0y1','yvc9aqXcYUYTh9LcLcyAVgn3xLj1']
+        && request.resource.data.receiver != request.auth.uid
+        && validDescription(request.resource.data.offer,'offer')
+        && request.resource.data.updatedAt == request.time;
+    }
+    function expiredCall() {
+      return (!('answer' in resource.data) && resource.data.updatedAt + duration.value(90,'s') < request.time)
+        || ('answer' in resource.data && resource.data.updatedAt + duration.value(4,'h') < request.time);
+    }
+    match /videoCall/current {
+      allow read: if participant();
+      allow create: if participant() && validOffer();
+      allow update: if participant() && (
+        (expiredCall() && validOffer()) ||
+        (request.auth.uid == resource.data.receiver
+          && !('answer' in resource.data) && !expiredCall()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer','updatedAt'])
+          && validDescription(request.resource.data.answer,'answer')
+          && request.resource.data.updatedAt == request.time)
+      );
+      allow delete: if participant();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

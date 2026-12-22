@@ -1,5 +1,5 @@
 import "./host-mobile.css";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -15,6 +15,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  runTransaction,
 } from "firebase/firestore";
 import {
   auth,
@@ -46,7 +47,33 @@ import {
   ShieldCheck,
   Terminal,
   Wifi,
+  Check, CheckCheck, Video, Trash2,
 } from "lucide-react";
+
+import { useVideoCall, VideoCallDialog } from "./VideoCall.jsx";
+import PartnerLock from "./PartnerLock.jsx";
+
+function Receipt({ message, seenAt, deliveredAt }) {
+  const seen = !message.pending && seenAt >= message.createdAt;
+  const delivered = seen || (!message.pending && deliveredAt >= message.createdAt);
+  const label = seen ? "Seen" : delivered ? "Delivered" : message.pending ? "Sending" : "Sent";
+  const Icon = delivered ? CheckCheck : Check;
+  return <span className={"message-receipt" + (seen ? " receipt-seen" : "")} title={label} aria-label={label} role="img"><Icon size={15}/></span>;
+}
+
+function lastSeenText(at) {
+  if (!at) return "Last seen unavailable";
+  const d = new Date(at);
+  const day = d.toDateString() === new Date().toDateString() ? "today" : d.toLocaleDateString(undefined,{day:"numeric",month:"short"});
+  return "Last seen " + day + ", " + d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
+}
+
+function ChatActions({ startCall, clearChat, callBusy, connected }) {
+  return <div className="zinger-chat-actions">
+    <button type="button" title="Video call" aria-label="Video call" disabled={!connected || callBusy} onClick={startCall}><Video size={19}/></button>
+    <button type="button" title="Clear chat for me" aria-label="Clear chat for me" disabled={!connected} onClick={clearChat}><Trash2 size={17}/></button>
+  </div>;
+}
 
 /* =====================================================
    STATIC WORKSPACE FILES
@@ -515,8 +542,9 @@ function Login({ configurationError }) {
    DESKTOP WORKSPACE
 ===================================================== */
 
-function Desktop({ messages, send, connected, logout, unreadCount, markRead, partnerSeenAt, peerActive, peerTyping, onTypingActivity, onChatOpenChange }) {
+function Desktop({ messages, send, connected, logout, unreadCount, markRead, partnerSeenAt, peerActive, peerTyping, peerLastSeen, deliveredAt, startCall, clearChat, callBusy, clearAt, onTypingActivity, onChatOpenChange }) {
   const [draft, setDraft] = useState("");
+  useEffect(()=>setDraft(""),[clearAt]);
   const [activeTab, setActiveTab] = useState(
     "SessionRenderer.tsx"
   );
@@ -703,19 +731,17 @@ useEffect(() => {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [chatVisible, messages, markRead]);
-  const lastHostSent = [...messages].reverse().find(m => m.role === "host");
+
   /* ---------------------------------------------------
      CHAT SUBMISSION
   --------------------------------------------------- */
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault();
 
     if (!draft.trim() || !connected) return;
 
-    send(draft.trim());
-    onTypingActivity(false);
-    setDraft("");
+    if(await send(draft.trim())){onTypingActivity(false);setDraft("");}
   };
 
   /* ---------------------------------------------------
@@ -1184,10 +1210,11 @@ useEffect(() => {
 
                 <small>
                   {peerTyping ? "peer02@remote · typing..." :
-                    peerActive ? "peer02@remote · ACTIVE" : "peer02@remote · AWAY"}
+                    peerActive ? "Online" : lastSeenText(peerLastSeen)}
                 </small>
               </div>
 
+              <ChatActions {...{startCall,clearChat,callBusy,connected}}/>
               <span
                 className={`little-dot ${peerActive ? "peer-is-active" : "peer-is-away"}`}
                 title={peerActive ? "Partner chat is active" : "Partner is away"}
@@ -1232,13 +1259,7 @@ useEffect(() => {
                   <span className="chat-text">
                     {message.replyTo?.text && <span className="terminal-quote">↳ {message.replyTo.text}</span>}
                     {message.text}
-                    {message.id === lastHostSent?.id &&
-                      <span
-                        className={`desktop-seen-dot ${partnerSeenAt >= lastHostSent.createdAt ? "is-seen" : "is-sent"}`}
-                        role="img"
-                        aria-label={partnerSeenAt >= lastHostSent.createdAt ? "Seen" : "Sent"}
-                        title={partnerSeenAt >= lastHostSent.createdAt ? "Seen" : "Sent"}
-                      />}
+                    {message.role === "host" && <Receipt message={message} seenAt={partnerSeenAt} deliveredAt={deliveredAt}/>}
                   </span>
                 </div>
               ))}
@@ -1315,9 +1336,10 @@ useEffect(() => {
 ===================================================== */
 
 
-function Mobile({ messages, send, connected, logout, markRead, hostSeenAt, peerActive, peerTyping, onTypingActivity }) {
+function Mobile({ messages, send, connected, logout, lockChat, markRead, hostSeenAt, peerActive, peerTyping, peerLastSeen, deliveredAt, startCall, clearChat, callBusy, clearAt, onTypingActivity }) {
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState(null);
+  useEffect(()=>{setReplyTo(null);setDraft("");},[clearAt]);
   const [welcome, setWelcome] = useState(() => {
     try { return localStorage.getItem("zinger-welcome-once-v2") !== "done"; }
     catch { return true; }
@@ -1355,7 +1377,7 @@ function Mobile({ messages, send, connected, logout, markRead, hostSeenAt, peerA
     field.style.height = Math.min(field.scrollHeight, 112) + "px";
   }, [draft]);
   const firstRef = useRef(true), bottomRef = useRef(true);
-  const lastMine = [...messages].reverse().find(m => m.role === "partner");
+
 
   useEffect(() => {
     try { localStorage.setItem("zinger-welcome-once-v2", "done"); } catch {}
@@ -1421,9 +1443,10 @@ function Mobile({ messages, send, connected, logout, markRead, hostSeenAt, peerA
           <span className={`online-dot ${peerActive ? "" : "peer-is-away"}`}/>
           {peerTyping ? "Dudu is typing..." :
             peerActive ? "Dudu is active now ♡" :
-            connected ? "Dudu is away · Together, even from afar" : "Connecting to you..."}
+            connected ? lastSeenText(peerLastSeen) : "Connecting to you..."}
         </p></div>
-      <button className="mobile-exit" onClick={logout}>♡ Exit</button>
+      <ChatActions {...{startCall,clearChat,callBusy,connected}}/>
+      <button className="mobile-exit" onClick={lockChat} aria-label="Lock chat" title="Lock chat"><LockKeyhole size={15}/></button>
     </header>
     <div className="mobile-chat" ref={chatRef} onScroll={onScroll}>
       {welcome && <div className="love-banner">
@@ -1440,7 +1463,7 @@ function Mobile({ messages, send, connected, logout, markRead, hostSeenAt, peerA
             <b>↳ {message.replyTo.role === "partner" ? "Bubu" : "Dudu"}</b>
             <span>{message.replyTo.text}</span></div>}
           {message.text}
-          <small>{clock(message.createdAt)}{message.role === "partner" ? " ♡" : ""}</small>
+          <small>{clock(message.createdAt)}{message.role === "partner" && <Receipt message={message} seenAt={hostSeenAt} deliveredAt={deliveredAt}/>}</small>
 
         </div>
       </div>)}
@@ -1472,9 +1495,10 @@ function Mobile({ messages, send, connected, logout, markRead, hostSeenAt, peerA
   </div>;
 }
 
-function HostMobile({ messages, send, connected, logout, markRead, partnerSeenAt, peerActive, peerTyping, onTypingActivity }) {
+function HostMobile({ messages, send, connected, logout, markRead, partnerSeenAt, peerActive, peerTyping, peerLastSeen, deliveredAt, startCall, clearChat, callBusy, clearAt, onTypingActivity }) {
   const [draft, setDraft] = useState("");
   const [replyTo, setReplyTo] = useState(null);
+  useEffect(()=>{setReplyTo(null);setDraft("");},[clearAt]);
   const inputRef = useRef(null), chatRef = useRef(null), swipeRef = useRef(null);
 
   // Keep the entire mobile chat inside the visual viewport when the soft keyboard opens.
@@ -1565,8 +1589,9 @@ function HostMobile({ messages, send, connected, logout, markRead, partnerSeenAt
       <div className="host-avatar">B</div>
       <div><h2>Bubu</h2><p>
         <span className={`online-dot ${peerActive ? "" : "peer-is-away"}`}/>
-        {peerTyping ? "Typing..." : !connected ? "Connecting..." : peerActive ? "Online" : "Offline"}
+        {peerTyping ? "Typing..." : !connected ? "Connecting..." : peerActive ? "Online" : lastSeenText(peerLastSeen)}
       </p></div>
+      <ChatActions {...{startCall,clearChat,callBusy,connected}}/>
       <button className="mobile-exit" onClick={logout}>Logout</button>
     </header>
     <div className="mobile-chat" ref={chatRef} onScroll={onScroll}>
@@ -1579,7 +1604,7 @@ function HostMobile({ messages, send, connected, logout, markRead, partnerSeenAt
             <b>↳ {message.replyTo.role === "partner" ? "Bubu" : "Dudu"}</b>
             <span>{message.replyTo.text}</span></div>}
           {message.text}
-          <small>{clock(message.createdAt)}{message.role === "host" ? (partnerSeenAt >= message.createdAt ? " ✓✓" : " ✓") : ""}</small>
+          <small>{clock(message.createdAt)}{message.role === "host" && <Receipt message={message} seenAt={partnerSeenAt} deliveredAt={deliveredAt}/>}</small>
 
         </div>
       </div>)}
@@ -1726,19 +1751,22 @@ function useMobileMessageSound(enabled) {
   }, []);
 }
 
-export default function App() {
+function ChatSession({session, lockChat}) {
   const isPhone = usePhoneLayout();
-  const [session,setSession] = useState(null), [loading,setLoading] = useState(true);
   const playMessageSound = useMobileMessageSound(isPhone && session?.role !== "partner");
-  const [messages,setMessages] = useState([]), [connected,setConnected] = useState(false);
+  const [rawMessages,setMessages] = useState([]), [connected,setConnected] = useState(false);
+  const [clearAt,setClearAt] = useState(0);
+  const [clearReady,setClearReady] = useState(false);
+  const [receiptState,setReceiptState] = useState({});
+  const messages = useMemo(() => clearReady ? rawMessages.filter(m => m.createdAt > clearAt) : [], [rawMessages,clearAt,clearReady]);
   const [error,setError] = useState("");
-  const [readAt,setReadAt] = useState({host:0,partner:0});
+
   const [remotePresence,setRemotePresence] = useState(null);
   const [typing,setTyping] = useState(false);
   const [hostChatOpen,setHostChatOpen] = useState(true);
   const [pageVisible,setPageVisible] = useState(() => document.visibilityState === "visible");
   const [now,setNow] = useState(Date.now());
-  const pending = useRef(0);
+  const pending = useRef({seen:0,delivered:0});
   const typingTimeoutRef = useRef(null);
 
   const onChatOpenChange = useCallback(open => setHostChatOpen(open), []);
@@ -1771,7 +1799,8 @@ export default function App() {
       setRemotePresence(data ? {
         active: data.active === true,
         typing: data.typing === true,
-        updatedAt: data.updatedAt?.toMillis?.() || 0
+        updatedAt: data.updatedAt?.toMillis?.() || 0,
+        lastActiveAt: data.lastActiveAt?.toMillis?.() || (data.active ? data.updatedAt?.toMillis?.() || 0 : 0)
       } : null);
     }, err => setError("Presence status: " + err.message));
   }, [session]);
@@ -1783,7 +1812,8 @@ export default function App() {
         uid: session.uid,
         active: localActive,
         typing: localActive && typing,
-        updatedAt: serverTimestamp()
+        updatedAt: serverTimestamp(),
+        ...(localActive ? {lastActiveAt:serverTimestamp()} : {})
       }, { merge: true }).catch(err => setError("Presence update: " + err.message));
     };
     publish();
@@ -1794,15 +1824,12 @@ export default function App() {
   const peerActive = Boolean(remotePresence?.active &&
     now - remotePresence.updatedAt < 35000);
   const peerTyping = Boolean(peerActive && remotePresence?.typing);
-  useEffect(() => {
-    if (!auth) { setLoading(false); return; }
-    return onAuthStateChanged(auth, async user => {
-      const role = user?.uid === HOST_UID ? "host" : user?.uid === PARTNER_UID ? "partner" : null;
-      if (user && !role) { await signOut(auth); setSession(null); }
-      else setSession(role ? {role,uid:user.uid} : null);
-      setLoading(false);
-    });
-  },[]);
+  const peerLastSeen = remotePresence?.lastActiveAt || 0;
+  const videoCall = useVideoCall(session, session?.role === "host" ? PARTNER_UID : HOST_UID);
+  const otherRole = session?.role === "host" ? "partner" : "host";
+  const mySeenAt = receiptState[session?.role]?.seen || 0;
+  const peerSeenAt = receiptState[otherRole]?.seen || 0;
+  const deliveredAt = receiptState[otherRole]?.delivered || 0;
   useEffect(() => {
     if (!session || !db) { setMessages([]); setConnected(false); return; }
     const q=query(collection(db,"messages"),orderBy("createdAt","desc"),limit(200));
@@ -1823,41 +1850,66 @@ export default function App() {
         if (incoming && session.role === "host") playMessageSound();
       }
       setMessages(snap.docs.map(d=>({id:d.id,...d.data(),
-        createdAt:d.data().createdAt?.toMillis?.()||Date.now()}))
+        stamp:d.data().createdAt, pending:d.metadata.hasPendingWrites, createdAt:d.data({serverTimestamps:"estimate"}).createdAt?.toMillis?.()||Date.now()}))
         .filter(m=>m.createdAt+86400000>Date.now()).reverse());
       setConnected(true); setError("");
     },err=>{setConnected(false);setError("Connection error: "+err.message);});
   },[session, playMessageSound]);
   useEffect(() => {
-    if (!session || !db || !HOST_UID || !PARTNER_UID) return;
-    const unsubHost=onSnapshot(doc(db,"readStatus",HOST_UID),s=>
-      setReadAt(p=>({...p,host:s.data()?.lastSeenAt?.toMillis?.()||0})),
-      e=>setError("Read status: "+e.message));
-    const unsubPartner=onSnapshot(doc(db,"readStatus",PARTNER_UID),s=>
-      setReadAt(p=>({...p,partner:s.data()?.lastSeenAt?.toMillis?.()||0})),
-      e=>setError("Read status: "+e.message));
-    return ()=>{unsubHost();unsubPartner();};
+    setClearReady(false); setClearAt(0); setReceiptState({}); pending.current={seen:0,delivered:0};
+    if (!session || !db) return;
+    const unsubClear=onSnapshot(doc(db,"chatClear",session.uid),{includeMetadataChanges:true},s=>{
+      if (s.metadata.fromCache || s.metadata.hasPendingWrites) return;
+      setClearAt(s.data()?.clearedAt?.toMillis?.()||0); setClearReady(true);
+    },e=>setError("Clear chat: "+e.message));
+    const subscribe=(role,uid)=>onSnapshot(doc(db,"chatReceipts",uid),s=>{
+      const d=s.data();
+      setReceiptState(p=>({...p,[role]:{seen:d?.seenAt?.toMillis?.()||0,delivered:d?.deliveredAt?.toMillis?.()||0}}));
+    },e=>setError("Receipts: "+e.message));
+    const a=subscribe("host",HOST_UID), b=subscribe("partner",PARTNER_UID);
+    return ()=>{unsubClear();a();b();};
   },[session]);
   useEffect(()=>{
-    const id=setInterval(()=>setMessages(current=>
-      current.filter(m=>m.createdAt+86400000>Date.now())),60000);
+    const id=setInterval(()=>setMessages(current=>current.filter(m=>m.createdAt+86400000>Date.now())),60000);
     return ()=>clearInterval(id);
   },[]);
-  const unreadCount=session ? messages.filter(m=>
-    m.role!==session.role && m.createdAt>readAt[session.role]).length : 0;
+  const unreadCount=session ? messages.filter(m=>m.role!==session.role && m.createdAt>mySeenAt).length : 0;
   useTabUnreadBadge(unreadCount, session?.role === "host");
 
-  const markRead=useCallback(async ()=>{
-    if (!session || !db || document.visibilityState!=="visible") return;
-    const latest=[...messages].reverse().find(m=>m.role!==session.role);
-    if (!latest || latest.createdAt<=readAt[session.role] || latest.createdAt<=pending.current) return;
-    pending.current=latest.createdAt;
-    try {await setDoc(doc(db,"readStatus",session.uid),
-      {uid:session.uid,lastSeenAt:serverTimestamp()},{merge:true});}
-    catch(e){pending.current=0;setError("Read receipt: "+e.message);}
-  },[session,messages,readAt]);
-  useEffect(()=>{pending.current=0;},[session?.uid]);
+  const publishReceipt=useCallback(async (kind,latest)=>{
+    if (!session || !latest?.stamp || latest.pending || latest.createdAt<=pending.current[kind]) return;
+    const uid=session.uid;
+    pending.current[kind]=latest.createdAt;
+    try {
+      await runTransaction(db,async tx=>{
+        const ref=doc(db,"chatReceipts",uid), snap=await tx.get(ref), data=snap.data()||{};
+        const field=kind==="seen"?"seenAt":"deliveredAt";
+        if ((data[field]?.toMillis?.()||0)>=latest.createdAt) return;
+        const payload={uid,[field]:latest.stamp};
+        if(kind==="seen" && (data.deliveredAt?.toMillis?.()||0)<latest.createdAt) payload.deliveredAt=latest.stamp;
+        tx.set(ref,payload,{merge:true});
+      });
+    } catch(e){pending.current[kind]=0;setError("Receipt: "+e.message);}
+  },[session]);
+  useEffect(()=>{
+    if (!session || !connected) return;
+    const latest=[...rawMessages].reverse().find(m=>m.role!==session.role&&!m.pending&&m.stamp);
+    if(latest && latest.createdAt>(receiptState[session.role]?.delivered||0)) publishReceipt("delivered",latest);
+  },[session,rawMessages,connected,receiptState,publishReceipt]);
+  const markRead=useCallback(()=>{
+    if (!session || !clearReady || document.visibilityState!=="visible") return;
+    const latest=[...messages].reverse().find(m=>m.role!==session.role&&!m.pending&&m.stamp);
+    if(latest && latest.createdAt>mySeenAt) publishReceipt("seen",latest);
+  },[session,clearReady,messages,mySeenAt,publishReceipt]);
+  const clearChat=async ()=>{
+    if(!session || !clearReady || !window.confirm("Clear all messages on your side only? The other person will keep their chat.")) return;
+    try{
+      await setDoc(doc(db,"chatClear",session.uid),{uid:session.uid,clearedAt:serverTimestamp()});
+    }catch(e){setError("Could not clear chat: "+e.message);}
+  };
+  const actions={peerLastSeen,deliveredAt,clearAt,startCall:videoCall.start,clearChat,callBusy:videoCall.busy};
   const logout=async ()=>{
+    await videoCall.end();
     window.clearTimeout(typingTimeoutRef.current);
     setTyping(false);
     if (session && db) {
@@ -1879,22 +1931,82 @@ export default function App() {
       await addDoc(collection(db,"messages"),payload);return true;
     }catch(e){setError("Could not send: "+e.message);return false;}
   };
-  if(loading)return <div className="loading-screen">ZINGER WEB D • Initializing session...</div>;
-  if(!session)return <Login configurationError={firebaseError}/>;
   return <>
     {error&&<div className="connection-warning">{error}</div>}
     {session.role==="host" && isPhone
       ?<HostMobile messages={messages} send={send} connected={connected} logout={logout}
-        markRead={markRead} partnerSeenAt={readAt.partner}
+        markRead={markRead} partnerSeenAt={peerSeenAt} {...actions}
         peerActive={peerActive} peerTyping={peerTyping} onTypingActivity={onTypingActivity}/>
       :session.role==="host"
       ?<Desktop messages={messages} send={send} connected={connected} logout={logout}
-        unreadCount={unreadCount} markRead={markRead} partnerSeenAt={readAt.partner}
+        unreadCount={unreadCount} markRead={markRead} partnerSeenAt={peerSeenAt} {...actions}
         peerActive={peerActive} peerTyping={peerTyping}
         onTypingActivity={onTypingActivity} onChatOpenChange={onChatOpenChange}/>
-      :<Mobile messages={messages} send={send} connected={connected} logout={logout}
-        markRead={markRead} hostSeenAt={readAt.host}
+      :<Mobile messages={messages} send={send} connected={connected} logout={logout} lockChat={lockChat}
+        markRead={markRead} hostSeenAt={peerSeenAt} {...actions}
         peerActive={peerActive} peerTyping={peerTyping}
         onTypingActivity={onTypingActivity}/>}
+    <VideoCallDialog call={videoCall}/>
   </>;
+}
+
+export default function App() {
+  const [session,setSession]=useState(null),[loading,setLoading]=useState(true);
+  const [unlockedUid,setUnlockedUid]=useState(null);
+  const visibilityGeneration=useRef(0);
+  const sessionRef=useRef(null);
+  const lockChat=useCallback(()=>{
+    const current=sessionRef.current;
+    if(current?.role!=="partner")return;
+    visibilityGeneration.current++;
+    setUnlockedUid(null);
+    if(db) setDoc(doc(db,"presence",current.uid),{
+      uid:current.uid,active:false,typing:false,updatedAt:serverTimestamp()
+    },{merge:true}).catch(()=>{});
+  },[]);
+  useEffect(()=>{
+    if(!auth){setLoading(false);return;}
+    return onAuthStateChanged(auth,async user=>{
+      const role=user?.uid===HOST_UID?"host":user?.uid===PARTNER_UID?"partner":null;
+      const next=role?{role,uid:user.uid}:null;
+      if(sessionRef.current?.uid!==next?.uid){
+        visibilityGeneration.current++;
+        setUnlockedUid(null);
+      }
+      sessionRef.current=next;
+      setSession(next);
+      setLoading(false);
+      if(user&&!role)await signOut(auth);
+    });
+  },[]);
+  useEffect(()=>{
+    const visibility=()=>{if(document.visibilityState!=="visible")lockChat();};
+    const restored=event=>{if(event.persisted)lockChat();};
+    document.addEventListener("visibilitychange",visibility);
+    window.addEventListener("pagehide",lockChat);
+    window.addEventListener("pageshow",restored);
+    return ()=>{
+      document.removeEventListener("visibilitychange",visibility);
+      window.removeEventListener("pagehide",lockChat);
+      window.removeEventListener("pageshow",restored);
+    };
+  },[lockChat]);
+  const unlockChat=useCallback((uid,generation)=>{
+    if(sessionRef.current?.uid===uid
+      && generation===visibilityGeneration.current
+      && document.visibilityState==="visible"){
+      setUnlockedUid(uid);
+      return true;
+    }
+    return false;
+  },[]);
+  if(loading)return <div className="loading-screen">ZINGER WEB D • Initializing session...</div>;
+  if(!session)return <Login configurationError={firebaseError}/>;
+  if(session.role==="partner"&&unlockedUid!==session.uid)return <PartnerLock
+    uid={session.uid}
+    getGeneration={()=>visibilityGeneration.current}
+    onUnlock={unlockChat}
+    onLogout={()=>signOut(auth)}
+  />;
+  return <ChatSession key={session.uid} session={session} lockChat={lockChat}/>;
 }

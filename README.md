@@ -50,3 +50,23 @@ No PHP/Node.js backend hosting is needed; Firebase handles the realtime data exc
 - Blank GitHub Pages page: set `VITE_BASE_PATH` to the correct repo path and redeploy.
 - `auth/invalid-api-key`: the Pages build is missing a valid `VITE_FIREBASE_API_KEY`. Local `.env` is intentionally ignored by Git; add all eight client values to the repository's Actions variables and rerun the deployment. Builds now stop with the missing variable names instead of publishing a broken page. Local development still displays the login screen with a configuration notice when values are missing.
 - Chat not updating: Firestore project/config/rules, internet connectivity, and browser console should be checked.
+
+## Chat update – install over existing project
+1. Back up your existing project, then extract the ZIP over its root. Keep your existing .env, public assets and .git folder. The new ZIP intentionally omits .env (existing Firebase settings stay unchanged).
+2. In Firebase Console > Firestore Database > Rules, paste the complete updated firestore.rules and Publish BEFORE opening the new frontend.
+3. Run npm install and npm run dev, or commit and push to main to deploy via the existing GitHub Actions workflow.
+4. Refresh BOTH users' browsers. Test with both accounts on separate devices.
+
+### What changed
+- Last seen comes from active presence heartbeats; it is approximate if the browser shuts down suddenly.
+- One grey tick = sent or pending; two grey ticks = recipient app received it; two blue ticks = recipient viewed it in their open conversation. Old messages may not have a new receipt until each user opens the updated app.
+- Clear chat for me: each account has its own persistent server-side view cutoff. The other account's messages remain visible. This does not erase the shared Firestore records or guarantee privacy from someone with account access. Existing 24-hour UI expiry still applies.
+- Video calling uses camera/mic permission and WebRTC with temporary Firestore signaling. Both users must have Zinger open; there are no push/background call notifications or call-history screens. The active signaling document is removed on normal call end/decline, with stale-session handling for abandoned calls.
+- STUN-only calling may fail on restricted networks, carrier NAT, or some mobile connections. A securely provisioned TURN relay is necessary for more reliable connectivity. No TURN service or billing is configured by this update.
+- The source uses existing login credentials and UI. No Firebase project settings, GitHub repo variables, or production data are changed by extracting this ZIP.
+
+### Two-device smoke test
+- Send while recipient is logged out: one tick; open recipient's app: delivery and seen receipts.
+- Hide the recipient tab, send a message, then return to the conversation: check grey delivery then blue read receipts.
+- Clear on one account, reload both, and send a new message: only the clearing account's previous messages disappear.
+- Confirm online/last seen updates, accept/decline a video call, toggle mic/camera, and end from either side.

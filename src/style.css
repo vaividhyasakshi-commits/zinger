@@ -851,3 +851,36 @@ html, body, #root { min-height:100%; }
   width: 0 !important;
   height: 0 !important;
 }
+/* Zinger chat update */
+.message-receipt { display:inline-flex;align-items:center;vertical-align:middle;margin-left:4px;color:#84919d; }
+.message-receipt.receipt-seen {color:#1686ed;}
+.zinger-chat-actions {display:flex;align-items:center;gap:5px;flex-shrink:0;}
+.zinger-chat-actions button {display:grid;place-items:center;width:32px;height:32px;border:0;background:transparent;color:inherit;border-radius:9px;cursor:pointer;}
+.zinger-chat-actions button:hover {background:#c38fa51c;}
+.zinger-chat-actions button:disabled{opacity:.4;cursor:not-allowed;}
+.chat-header .zinger-chat-actions {margin-left:auto;color:#c4d0dc;}
+.mobile-head .zinger-chat-actions {color:#ad6680;}
+.host-mobile .zinger-chat-actions {color:#52708d;}
+.mobile-head .mobile-exit {margin-left:0;}
+@media(max-width:420px){.mobile-head{gap:6px}.mobile-head .mobile-bears svg{width:32px;height:32px}.mobile-head h2{font-size:14px}.mobile-head .zinger-chat-actions{gap:0}.mobile-head .zinger-chat-actions button{width:29px;height:32px}.mobile-head .mobile-exit{padding:7px 8px}.mobile-head p{font-size:10px}}
+.zinger-call-overlay {position:fixed;inset:0;z-index:1000;display:grid;place-items:center;background:#17151ccc;padding:18px;font-family:system-ui,sans-serif;}
+.zinger-call-card {width:min(100%,460px);max-height:90dvh;overflow:auto;background:#fff9fa;color:#75465b;border-radius:24px;padding:25px;text-align:center;box-shadow:0 15px 80px #0005;}
+.zinger-call-card h2{font-size:20px;margin:12px 0 20px;}
+.zinger-call-icon{width:64px;height:64px;display:grid;place-items:center;border-radius:50%;margin:auto;background:#fce3ec;color:#b65b80;}
+.zinger-call-buttons{display:flex;justify-content:center;gap:10px;margin-top:18px;flex-wrap:wrap;}
+.zinger-call-buttons button,.zinger-call-error button{display:inline-flex;gap:7px;align-items:center;justify-content:center;border:0;border-radius:24px;padding:12px 16px;cursor:pointer;font:600 14px system-ui;background:#f1e5eb;color:#75465b;}
+.zinger-call-buttons .zinger-accept{background:#287e5b;color:white;}
+.zinger-call-buttons .zinger-end{background:#cf485e;color:white;}
+.zinger-video-stage{position:relative;aspect-ratio:3/4;max-height:55dvh;overflow:hidden;background:#241e28;border-radius:16px;display:grid;place-items:center;color:#fff;}
+.zinger-video-stage>span{position:absolute;}
+.zinger-remote-video{width:100%;height:100%;object-fit:cover;}
+.zinger-local-video{position:absolute;right:10px;bottom:10px;width:28%;aspect-ratio:3/4;object-fit:cover;border:2px solid white;border-radius:12px;transform:scaleX(-1);}
+.zinger-call-preview{width:140px;aspect-ratio:4/3;object-fit:cover;border-radius:14px;transform:scaleX(-1);}
+.zinger-call-error{position:fixed;z-index:1001;bottom:24px;left:50%;transform:translateX(-50%);width:min(90%,430px);padding:12px;border-radius:12px;background:#fff3f5;color:#99354c;box-shadow:0 4px 25px #0004;font:14px system-ui;display:flex;gap:12px;align-items:center;justify-content:space-between;}
+
+/* Partner access gate: retain the Zinger workspace login aesthetic. */
+.zinger-access-card { max-width:420px; width:calc(100% - 36px); }
+.zinger-access-card .zinger-passcode { font-size:22px; letter-spacing:0.45em;text-align:center;font-variant-numeric:tabular-nums; }
+.zinger-access-card .zinger-passcode::placeholder {color:#54635f; letter-spacing:0.35em;}
+.zinger-access-signout {margin-left:auto;border:0;background:transparent;color:#93a6a0;font-size:11px;padding:6px 0;text-decoration:underline;text-underline-offset:3px;}
+.mobile-head .mobile-exit[aria-label="Lock chat"] {display:grid;place-items:center;min-width:32px;min-height:32px;}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
-import { doc, setDoc, getDoc, serverTimestamp, Timestamp, updateDoc } from "firebase/firestore";
+import { doc, setDoc, getDoc, serverTimestamp, Timestamp, updateDoc, deleteDoc } from "firebase/firestore";
 
 const HOST_UID = "J7Q21mlsF5NcPUJrA9llqasbt0y1";
 const PARTNER_UID = "yvc9aqXcYUYTh9LcLcyAVgn3xLj1";
@@ -51,4 +51,31 @@ ruleTest("rules: own read receipts and presence accept server timestamps; cross-
   assert.ok(data.lastActiveAt);
   await assertFails(setDoc(doc(host, "presence", PARTNER_UID), { uid: PARTNER_UID, active: true, typing: false, updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(presence, { lastActiveAt: Timestamp.fromMillis(0), updatedAt: serverTimestamp() }));
+});
+
+ruleTest("rules: clear-chat cutoff is private to its owner", async () => {
+  const own=doc(db(HOST_UID),"chatClear",HOST_UID);
+  await assertSucceeds(setDoc(own,{uid:HOST_UID,clearedAt:serverTimestamp()}));
+  await assertFails(getDoc(doc(db(PARTNER_UID),"chatClear",HOST_UID)));
+  await assertFails(setDoc(doc(db(PARTNER_UID),"chatClear",HOST_UID),{uid:HOST_UID,clearedAt:serverTimestamp()}));
+});
+ruleTest("rules: participants can write only their own delivery and seen receipts",async()=>{
+  const host=db(HOST_UID), stamp=Timestamp.fromMillis(1000);
+  const own=doc(host,"chatReceipts",HOST_UID);
+  await assertSucceeds(setDoc(own,{uid:HOST_UID,deliveredAt:stamp}));
+  await assertSucceeds(updateDoc(own,{seenAt:stamp}));
+  await assertSucceeds(getDoc(doc(db(PARTNER_UID),"chatReceipts",HOST_UID)));
+  await assertFails(updateDoc(doc(db(PARTNER_UID),"chatReceipts",HOST_UID),{seenAt:stamp}));
+  await assertFails(updateDoc(own,{deliveredAt:Timestamp.fromMillis(0)}));
+});
+
+ruleTest("rules: only the intended recipient can accept a video call",async()=>{
+  const host=doc(db(HOST_UID),"videoCall","current"), partner=doc(db(PARTNER_UID),"videoCall","current");
+  const offer={id:"test-call",caller:HOST_UID,receiver:PARTNER_UID,offer:{type:"offer",sdp:"v=0"},updatedAt:serverTimestamp()};
+  await assertSucceeds(setDoc(host,offer));
+  await assertFails(getDoc(doc(db("stranger"),"videoCall","current")));
+  const answer={answer:{type:"answer",sdp:"v=0"},updatedAt:serverTimestamp()};
+  await assertFails(updateDoc(host,answer));
+  await assertSucceeds(updateDoc(partner,answer));
+  await assertSucceeds(deleteDoc(partner));
 });
