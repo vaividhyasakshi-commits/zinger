@@ -2,7 +2,7 @@ import {useEffect, useRef, useState, useLayoutEffect, useCallback} from "react";
 import "./video-call-floating.css";
 import {doc, onSnapshot, runTransaction, serverTimestamp} from "firebase/firestore";
 import {Video, VideoOff, Mic, MicOff, PhoneOff, Phone, SwitchCamera} from "lucide-react";
-import {db} from "./firebase.js";
+import {db, auth} from "./firebase.js";
 
 const RING_MS=90000, ACTIVE_MS=4*60*60*1000;
 const expired=d=>Date.now()-(d?.updatedAt?.toMillis?.()||Date.now())>(d?.answer?ACTIVE_MS:RING_MS);
@@ -80,7 +80,40 @@ export function useVideoCall(session,peerUid){
     const stream=await navigator.mediaDevices.getUserMedia({audio:true,video:{facingMode:"user"}});
     if(token!==generation.current){stream.getTracks().forEach(t=>t.stop());throw Error("Call cancelled");}
     localRef.current=stream;setLocal(stream);setMic(true);setCamera(true);
-    const pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});
+    const idToken = await auth.currentUser.getIdToken();
+
+const turnResponse = await fetch(
+  "https://calm-block-0add.socialmatrics360.workers.dev",
+  {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${idToken}`,
+      "Content-Type": "application/json"
+    }
+  }
+);
+
+if (!turnResponse.ok) {
+  throw new Error("TURN server unavailable: " + turnResponse.status);
+}
+
+const turnData = await turnResponse.json();
+
+if (!Array.isArray(turnData.iceServers)) {
+  throw new Error("Invalid TURN configuration");
+}
+
+if (token !== generation.current) {
+  throw new Error("Call cancelled");
+}
+
+const pc = new RTCPeerConnection({
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    ...turnData.iceServers
+  ],
+  iceTransportPolicy: "all"
+});
     pcRef.current=pc;
     stream.getTracks().forEach(track=>pc.addTrack(track,stream));
     pc.ontrack=e=>{if(pcRef.current===pc)setOther(e.streams[0]||new MediaStream([e.track]));};
