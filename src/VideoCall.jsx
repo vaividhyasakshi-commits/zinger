@@ -243,22 +243,105 @@ function FloatingCall({call}){
     </div>
   </section>;
 }
-export function VideoCallDialog({call}){
-  const show=call.incoming||call.stranded||call.phase!=="idle";
-  if(!show&&!call.error)return null;
-  if(!show)return <div className="zinger-call-error" role="alert">{call.error}<button onClick={call.dismiss}>OK</button></div>;
-  if(call.phase==="connected"||call.phase==="connecting")return <FloatingCall call={call}/>;
-  return <div className="zinger-call-overlay" role="dialog" aria-modal="true" aria-label="Video call">
-    <section className="zinger-call-card">
-      <div className="zinger-call-icon"><Video size={30}/></div>
-      <h2>{call.incoming?"Incoming video call":call.stranded?"Call already in progress":call.phase==="preparing"?"Preparing camera…":"Calling…"}</h2>
-      {call.local&&<Preview stream={call.local} muted className="zinger-call-preview"/>}
-      <div className="zinger-call-buttons">
-        {call.incoming?<><button className="zinger-accept" onClick={call.accept}><Phone size={19}/> Accept</button><button className="zinger-end" onClick={call.end}><PhoneOff size={19}/> Decline</button></>:<>
-          {call.local&&<><button onClick={call.toggleMic} aria-label={call.mic?"Mute microphone":"Unmute microphone"}>{call.mic?<Mic size={19}/>:<MicOff size={19}/>}</button><button onClick={call.toggleCamera} aria-label={call.camera?"Turn camera off":"Turn camera on"}>{call.camera?<Video size={19}/>:<VideoOff size={19}/>}</button></>}
-          <button className="zinger-end" onClick={call.end}><PhoneOff size={19}/> Cancel</button>
-        </>}
+export function VideoCallDialog({call}) {
+  const show = call.incoming || call.stranded || call.phase !== "idle";
+
+  if (!show && !call.error) return null;
+
+  if (!show) return (
+    <div className="zinger-call-error">
+      {call.error}
+      <button onClick={call.dismiss}>OK</button>
+    </div>
+  );
+
+  if (call.phase === "connected" || call.phase === "connecting") {
+    return (
+      <div style={{
+        position: "fixed",
+        top: "12px",
+        left: "12px",
+        width: "clamp(160px, 42vw, 240px)",
+        zIndex: 9999,
+        background: "#171717",
+        borderRadius: "12px",
+        overflow: "hidden",
+        boxShadow: "0 5px 20px #0006"
+      }}>
+        <div style={{
+          position: "relative",
+          width: "100%",
+          aspectRatio: "4/3",
+          background: "#111"
+        }}>
+          <Preview
+            stream={call.other}
+            className="zinger-remote-video"
+          />
+
+          <Preview
+            stream={call.local}
+            muted
+            className="zinger-local-video"
+          />
+        </div>
+
+        <div style={{
+          display: "flex",
+          justifyContent: "center",
+          gap: "10px",
+          padding: "7px",
+          color: "white"
+        }}>
+          <button onClick={call.toggleMic} style={{
+            background: "transparent", color: "white", border: 0
+          }}>
+            {call.mic ? <Mic size={16}/> : <MicOff size={16}/>}
+          </button>
+
+          <button onClick={call.toggleCamera} style={{
+            background: "transparent", color: "white", border: 0
+          }}>
+            {call.camera ? <Video size={16}/> : <VideoOff size={16}/>}
+          </button>
+
+          <button onClick={call.end} style={{
+            background: "#e53935",
+            color: "white",
+            border: 0,
+            padding: "6px 10px",
+            borderRadius: "20px"
+          }}>
+            <PhoneOff size={16}/>
+          </button>
+        </div>
       </div>
-    </section>
-  </div>;
+    );
+  }
+
+  return (
+    <div className="zinger-call-overlay">
+      <section className="zinger-call-card">
+        <div className="zinger-call-icon">
+          <Video size={30}/>
+        </div>
+
+        <h2>
+          {call.incoming ? "Incoming video call" : "Calling..."}
+        </h2>
+
+        <div className="zinger-call-buttons">
+          {call.incoming && (
+            <button className="zinger-accept" onClick={call.accept}>
+              Accept
+            </button>
+          )}
+
+          <button className="zinger-end" onClick={call.end}>
+            {call.incoming ? "Decline" : "Cancel"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
 }
