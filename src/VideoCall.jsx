@@ -1,4 +1,5 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useRef, useState, useLayoutEffect, useCallback} from "react";
+import "./video-call-floating.css";
 import {doc, onSnapshot, runTransaction, serverTimestamp} from "firebase/firestore";
 import {Video, VideoOff, Mic, MicOff, PhoneOff, Phone} from "lucide-react";
 import {db} from "./firebase.js";
@@ -155,21 +156,107 @@ function Preview({stream,muted=false,className}){
   useEffect(()=>{if(ref.current){ref.current.srcObject=stream||null;ref.current.play().catch(()=>{});}},[stream]);
   return <video ref={ref} autoPlay playsInline muted={muted} className={className}/>;
 }
+function FloatingCall({call}){
+  const panel=useRef(null), drag=useRef(null);
+  const [position,setPosition]=useState({x:12,y:12});
+  const [viewportHeight,setViewportHeight]=useState(()=>window.visualViewport?.height||window.innerHeight);
+  const clamp=useCallback((x,y)=>{
+    const vv=window.visualViewport;
+    const left=vv?.offsetLeft||0, top=vv?.offsetTop||0;
+    const width=vv?.width||window.innerWidth,height=vv?.height||window.innerHeight;
+    const w=panel.current?.offsetWidth||180,h=panel.current?.offsetHeight||210;
+    const minX=left+8,minY=top+8;
+    return {
+      x:Math.max(minX,Math.min(x,Math.max(minX,left+width-w-8))),
+      y:Math.max(minY,Math.min(y,Math.max(minY,top+height-h-8)))
+    };
+  },[]);
+  useLayoutEffect(()=>{
+    const resize=()=>{
+      setViewportHeight(window.visualViewport?.height||window.innerHeight);
+      setPosition(p=>clamp(p.x,p.y));
+    };
+    resize();
+    const vv=window.visualViewport;
+    window.addEventListener("resize",resize);
+    vv?.addEventListener("resize",resize);
+    vv?.addEventListener("scroll",resize);
+    const observer=typeof ResizeObserver!=="undefined"?new ResizeObserver(()=>setPosition(p=>{
+      const n=clamp(p.x,p.y);
+      return n.x===p.x&&n.y===p.y?p:n;
+    })):null;
+    if(panel.current)observer?.observe(panel.current);
+    return ()=>{
+      window.removeEventListener("resize",resize);
+      vv?.removeEventListener("resize",resize);
+      vv?.removeEventListener("scroll",resize);
+      observer?.disconnect();
+    };
+  },[clamp]);
+  const begin=e=>{
+    if(e.button!==0||!e.isPrimary)return;
+    const rect=panel.current.getBoundingClientRect();
+    drag.current={id:e.pointerId,dx:e.clientX-rect.left,dy:e.clientY-rect.top};
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  };
+  const move=e=>{
+    if(drag.current?.id!==e.pointerId)return;
+    // Coordinates from a pointer and a fixed panel are both viewport-relative.
+    setPosition(clamp(e.clientX-drag.current.dx,e.clientY-drag.current.dy));
+  };
+  const stop=e=>{if(drag.current?.id===e.pointerId)drag.current=null;};
+  const moveWithKeys=e=>{
+    const delta={ArrowLeft:[-20,0],ArrowRight:[20,0],ArrowUp:[0,-20],ArrowDown:[0,20]}[e.key];
+    if(!delta)return;
+    e.preventDefault();
+    setPosition(p=>clamp(p.x+delta[0],p.y+delta[1]));
+  };
+  return <section ref={panel} className="zinger-floating-call"
+    style={{left:position.x,top:position.y,"--floating-video-max":Math.max(50,viewportHeight-104)+"px"}}
+    role="region" aria-label="Floating video call">
+    <div className="zinger-floating-handle" role="button" tabIndex={0}
+      aria-label="Move video window with drag or arrow keys"
+      title="Drag to move" onPointerDown={begin} onPointerMove={move}
+      onPointerUp={stop} onPointerCancel={stop} onLostPointerCapture={stop} onKeyDown={moveWithKeys}>
+      <span className="zinger-floating-status"><span className="zinger-floating-dot"/>{call.phase==="connecting"?"Connecting…":"Video call"}</span>
+      <span className="zinger-floating-grip" aria-hidden="true">⠿</span>
+    </div>
+    <div className="zinger-floating-stage">
+      <Preview stream={call.other} className="zinger-floating-remote"/>
+      {!call.other&&<span className="zinger-floating-wait">Waiting for video…</span>}
+      <div className="zinger-floating-self">
+        <Preview stream={call.local} muted className="zinger-floating-local"/>
+        {!call.camera&&<VideoOff size={15} className="zinger-floating-camera-off"/>}
+      </div>
+    </div>
+    <div className="zinger-floating-controls">
+      <button type="button" className={!call.mic?"off":""} onClick={call.toggleMic}
+        aria-label={call.mic?"Mute microphone":"Unmute microphone"} title={call.mic?"Mute microphone":"Unmute microphone"}>
+        {call.mic?<Mic size={17}/>:<MicOff size={17}/>}
+      </button>
+      <button type="button" className={!call.camera?"off":""} onClick={call.toggleCamera}
+        aria-label={call.camera?"Turn camera off":"Turn camera on"} title={call.camera?"Turn camera off":"Turn camera on"}>
+        {call.camera?<Video size={17}/>:<VideoOff size={17}/>}
+      </button>
+      <button type="button" className="end" onClick={call.end} aria-label="End call" title="End call"><PhoneOff size={17}/></button>
+    </div>
+  </section>;
+}
 export function VideoCallDialog({call}){
   const show=call.incoming||call.stranded||call.phase!=="idle";
   if(!show&&!call.error)return null;
   if(!show)return <div className="zinger-call-error" role="alert">{call.error}<button onClick={call.dismiss}>OK</button></div>;
-  const isVideo=call.phase==="connected"||call.phase==="connecting";
+  if(call.phase==="connected"||call.phase==="connecting")return <FloatingCall call={call}/>;
   return <div className="zinger-call-overlay" role="dialog" aria-modal="true" aria-label="Video call">
     <section className="zinger-call-card">
       <div className="zinger-call-icon"><Video size={30}/></div>
-      <h2>{call.incoming?"Incoming video call":call.stranded?"Call already in progress":call.phase==="preparing"?"Preparing camera…":call.phase==="ringing"?"Calling…":call.phase==="connecting"?"Connecting…":"Video call"}</h2>
-      {isVideo&&<div className="zinger-video-stage"><Preview stream={call.other} className="zinger-remote-video"/>{!call.other&&<span>Waiting for video…</span>}<Preview stream={call.local} muted className="zinger-local-video"/></div>}
-      {!isVideo&&call.local&&<Preview stream={call.local} muted className="zinger-call-preview"/>}
+      <h2>{call.incoming?"Incoming video call":call.stranded?"Call already in progress":call.phase==="preparing"?"Preparing camera…":"Calling…"}</h2>
+      {call.local&&<Preview stream={call.local} muted className="zinger-call-preview"/>}
       <div className="zinger-call-buttons">
         {call.incoming?<><button className="zinger-accept" onClick={call.accept}><Phone size={19}/> Accept</button><button className="zinger-end" onClick={call.end}><PhoneOff size={19}/> Decline</button></>:<>
           {call.local&&<><button onClick={call.toggleMic} aria-label={call.mic?"Mute microphone":"Unmute microphone"}>{call.mic?<Mic size={19}/>:<MicOff size={19}/>}</button><button onClick={call.toggleCamera} aria-label={call.camera?"Turn camera off":"Turn camera on"}>{call.camera?<Video size={19}/>:<VideoOff size={19}/>}</button></>}
-          <button className="zinger-end" onClick={call.end}><PhoneOff size={19}/> {call.phase==="ringing"||call.phase==="preparing"?"Cancel":"End"}</button>
+          <button className="zinger-end" onClick={call.end}><PhoneOff size={19}/> Cancel</button>
         </>}
       </div>
     </section>

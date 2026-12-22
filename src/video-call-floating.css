@@ -1,0 +1,29 @@
+/* Non-modal floating video window. Only the panel itself intercepts clicks. */
+.zinger-floating-call {
+  position:fixed; z-index:1000;
+  width:clamp(152px,44vw,236px); max-width:calc(100vw - 16px);
+  overflow:hidden; border:1px solid #ffffff24;
+  border-radius:16px; background:#211c24; color:#fff;
+  box-shadow:0 10px 32px #0006; font:12px system-ui,sans-serif;
+}
+.zinger-floating-handle {
+  height:30px; padding:0 10px; display:flex; align-items:center;
+  justify-content:space-between; gap:5px; background:#302a34;
+  cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none;
+}
+.zinger-floating-handle:active{cursor:grabbing;}
+.zinger-floating-handle:focus-visible{outline:2px solid #e8a8c0;outline-offset:-2px;}
+.zinger-floating-status {display:flex; gap:6px; align-items:center; min-width:0;white-space:nowrap;font-weight:600;font-size:11px;}
+.zinger-floating-dot {width:7px;height:7px;border-radius:50%;background:#61cf9a;flex:none;}
+.zinger-floating-grip{font-size:20px;line-height:1;color:#d1c5d1;}
+.zinger-floating-stage {position:relative;width:100%;aspect-ratio:4/5;max-height:var(--floating-video-max,50dvh);overflow:hidden;background:#161319;display:grid;place-items:center;}
+.zinger-floating-remote {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;}
+.zinger-floating-wait{position:absolute;inset:auto 8px 50%;text-align:center;color:#fff;font-size:11px;}
+.zinger-floating-self {position:absolute;right:7px;bottom:7px;width:29%;aspect-ratio:3/4;overflow:hidden;background:#28222b;border:1.5px solid #fff;border-radius:9px;box-shadow:0 2px 7px #0005;}
+.zinger-floating-local {width:100%;height:100%;object-fit:cover;transform:scaleX(-1);}
+.zinger-floating-camera-off{position:absolute;inset:0;margin:auto;color:white;}
+.zinger-floating-controls {display:flex;justify-content:center;align-items:center;gap:8px;padding:7px 5px;background:#302a34;}
+.zinger-floating-controls button {display:grid;place-items:center;flex:0 0 33px;height:33px;border:0;border-radius:50%;background:#514956;color:#fff;cursor:pointer;padding:0;}
+.zinger-floating-controls button.off{background:#f2dfeb;color:#783e57;}
+.zinger-floating-controls button.end{background:#cf435a;color:white;}
+.zinger-floating-controls button:focus-visible{outline:2px solid #fff;outline-offset:2px;}
